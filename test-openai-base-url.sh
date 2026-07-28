@@ -125,7 +125,7 @@ class MockHandler(BaseHTTPRequestHandler):
         with open(request_file, \"w\") as f:
             f.write(body)
         response = json.dumps({
-            \"choices\": [{\"message\": {\"content\": json.dumps({\"command\": \"ls -la\"})}}]
+            \"choices\": [{\"message\": {\"content\": json.dumps({\"command\": \"ls -la\", \"destructive\": False, \"alternatives\": []})}}]
         }).encode()
         self.send_response(200)
         self.send_header(\"Content-Type\", \"application/json\")
@@ -167,9 +167,10 @@ else
 	# Call the provider directly
 	result=$(_zsh_ai_cmd_openai_call "list files" "$_ZSH_AI_CMD_PROMPT" 2>/dev/null)
 
+	# Providers emit the wire format: S<TAB>command for a safe suggestion
 	assert_equals \
-		"Provider returns command parsed from mock response" \
-		"ls -la" \
+		"Provider returns wire-format line parsed from mock response" \
+		"S"$'\t'"ls -la" \
 		"$result"
 
 	# Verify the request actually hit our mock

@@ -1,28 +1,34 @@
 # providers/cerebras.zsh - Cerebras API provider
 # OpenAI-compatible Chat Completions endpoint
 
-typeset -g ZSH_AI_CMD_CEREBRAS_MODEL=${ZSH_AI_CMD_CEREBRAS_MODEL:-'gpt-oss-120b'}
+typeset -g ZSH_AI_CMD_CEREBRAS_MODEL=${ZSH_AI_CMD_CEREBRAS_MODEL:-'llama3.1-8b'}
 typeset -g ZSH_AI_CMD_CEREBRAS_BASE_URL=${ZSH_AI_CMD_CEREBRAS_BASE_URL:-'https://api.cerebras.ai/v1/chat/completions'}
 
 _zsh_ai_cmd_cerebras_call() {
   local input=$1
-  local prompt=$2
+  local prompt=$2"$_ZSH_AI_CMD_PROMPT_STRUCTURED"
 
   local payload
   payload=$(command jq -nc \
     --arg model "$ZSH_AI_CMD_CEREBRAS_MODEL" \
     --arg system "$prompt" \
     --arg content "$input" \
+    --argjson schema "$_ZSH_AI_CMD_SCHEMA" \
     '{
       model: $model,
-      stream: false,
+      max_tokens: 1024,
       messages: [
         {role: "system", content: $system},
         {role: "user", content: $content}
       ],
-      temperature: 0,
-      top_p: 1,
-      seed: 0
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: "shell_command",
+          schema: $schema,
+          strict: true
+        }
+      }
     }')
 
   local response
@@ -51,8 +57,8 @@ _zsh_ai_cmd_cerebras_call() {
     return 1
   fi
 
-  # Extract content from response
-  print -r -- "$response" | command jq -re '.choices[0].message.content // empty' 2>/dev/null
+  # Extract suggestions from response (wire format: D/S<TAB>command per line)
+  _zsh_ai_cmd_extract "$response" '.choices[0].message.content'
 }
 
 _zsh_ai_cmd_cerebras_key_error() {
@@ -64,8 +70,4 @@ _zsh_ai_cmd_cerebras_key_error() {
   print -u2 ""
   print -u2 "Or store in macOS Keychain:"
   print -u2 "  security add-generic-password -s 'cerebras-api-key' -a '\$USER' -w '...'"
-  print -u2 ""
-  print -u2 "Current configuration:"
-  print -u2 "  Model: $ZSH_AI_CMD_CEREBRAS_MODEL"
-  print -u2 "  Base URL: $ZSH_AI_CMD_CEREBRAS_BASE_URL"
 }

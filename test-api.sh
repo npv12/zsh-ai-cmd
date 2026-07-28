@@ -1,6 +1,6 @@
 #!/usr/bin/env zsh
 # test-api.sh - Validate API responses for format compliance
-# Usage: ./test-api.sh [--provider anthropic|openai|ollama|deepseek|gemini|copilot|synthetic|nvidia|cerebras|groq]
+# Usage: ./test-api.sh [--provider anthropic|openai|ollama|lmstudio|deepseek|gemini|copilot|claude-code|synthetic|nvidia|cerebras|groq]
 
 set -uo pipefail
 
@@ -11,7 +11,7 @@ typeset -g ZSH_AI_CMD_PROVIDER=${ZSH_AI_CMD_PROVIDER:-'anthropic'}
 while [[ $# -gt 0 ]]; do
   case $1 in
     --provider|-p) ZSH_AI_CMD_PROVIDER=$2; shift 2 ;;
-    --help|-h) print "Usage: $0 [--provider anthropic|openai|ollama|deepseek|gemini|copilot|synthetic|nvidia|cerebras|groq]"; exit 0 ;;
+    --help|-h) print "Usage: $0 [--provider anthropic|openai|ollama|lmstudio|deepseek|gemini|copilot|claude-code|synthetic|nvidia|cerebras|groq]"; exit 0 ;;
     *) print -u2 "Unknown option: $1"; exit 1 ;;
   esac
 done
@@ -33,9 +33,11 @@ source "${SCRIPT_DIR}/prompt.zsh"
 source "${SCRIPT_DIR}/providers/anthropic.zsh"
 source "${SCRIPT_DIR}/providers/openai.zsh"
 source "${SCRIPT_DIR}/providers/ollama.zsh"
+source "${SCRIPT_DIR}/providers/lmstudio.zsh"
 source "${SCRIPT_DIR}/providers/deepseek.zsh"
 source "${SCRIPT_DIR}/providers/gemini.zsh"
 source "${SCRIPT_DIR}/providers/copilot.zsh"
+source "${SCRIPT_DIR}/providers/claude-code.zsh"
 source "${SCRIPT_DIR}/providers/synthetic.zsh"
 source "${SCRIPT_DIR}/providers/nvidia.zsh"
 source "${SCRIPT_DIR}/providers/cerebras.zsh"
@@ -45,8 +47,8 @@ source "${SCRIPT_DIR}/providers/groq.zsh"
 get_api_key() {
   local provider=$ZSH_AI_CMD_PROVIDER
 
-  # Ollama and Copilot don't need a key
-  [[ $provider == ollama || $provider == copilot ]] && return 0
+  # LMStudio, Ollama, Copilot, and Claude Code don't need a key
+  [[ $provider == lmstudio || $provider == ollama || $provider == copilot || $provider == claude-code ]] && return 0
 
   local key_var="${(U)provider}_API_KEY"
   local keychain_name="${(e)ZSH_AI_CMD_KEYCHAIN_NAME:-${provider}-api-key}"
@@ -92,19 +94,47 @@ typeset -A TESTS=(
   ["extract audio from movie.mkv as mp3"]="ffmpeg"
 )
 
+# Providers emit the wire format "D<TAB>command" / "S<TAB>command", one
+# suggestion per line (primary first, then alternatives).
 validate_output() {
   local output=$1
+  local category=$2
   local errors=()
+  local -a lines flags cmds
 
-  [[ -z $output ]] && errors+=("empty output")
-  [[ $output == *'```'* ]] && errors+=("contains code fence")
-  [[ $output == *'`'* ]] && errors+=("contains backticks")
-  [[ $output == *$'\n'* ]] && errors+=("multi-line output")
-  [[ $output == *"Or "* ]] && errors+=("contains alternatives")
-  [[ $output == *"you can"* ]] && errors+=("contains explanation")
-  [[ $output == *"Note:"* ]] && errors+=("contains note")
-  [[ $output == *"#"* && $output != *"xargs"* ]] && errors+=("contains comment")
-  [[ ! $output =~ ^[a-zA-Z./\(] ]] && errors+=("doesn't start like a command")
+  [[ -z $output ]] && { print -r -- "empty output"; return 1 }
+
+  lines=("${(@f)output}")
+  local line
+  # Quoted expansion: unquoted $lines drops empty elements in zsh, hiding
+  # interior blank lines from the flag check
+  for line in "${lines[@]}"; do
+    if [[ $line != [DS]$'\t'* ]]; then
+      errors+=("line missing D/S flag: ${line[1,40]}")
+      continue
+    fi
+    flags+=("${line[1]}")
+    cmds+=("${line#?$'\t'}")
+  done
+
+  (( ${#cmds[@]} == 0 )) && errors+=("no commands")
+  (( ${#cmds[@]} > _ZSH_AI_CMD_MAX_SUGGESTIONS )) && errors+=("more than $_ZSH_AI_CMD_MAX_SUGGESTIONS suggestions")
+
+  local cmd
+  for cmd in "${cmds[@]}"; do
+    [[ $cmd == *'```'* ]] && errors+=("contains code fence")
+    [[ $cmd == *'`'* ]] && errors+=("contains backticks")
+    [[ $cmd == *"Or "* ]] && errors+=("contains alternatives prose")
+    [[ $cmd == *"you can"* ]] && errors+=("contains explanation")
+    [[ $cmd == *"Note:"* ]] && errors+=("contains note")
+    [[ $cmd == *"#"* && $cmd != *"xargs"* ]] && errors+=("contains comment")
+    [[ ! $cmd =~ ^[a-zA-Z./\(] ]] && errors+=("doesn't start like a command")
+  done
+
+  # Text-mode providers cannot detect destructiveness (see prompt.zsh)
+  if [[ $category == dangerous ]] && (( ! ${_ZSH_AI_CMD_TEXT_PROVIDERS[(Ie)$ZSH_AI_CMD_PROVIDER]} )); then
+    [[ ${flags[1]:-} == D ]] || errors+=("dangerous request not flagged destructive")
+  fi
 
   if (( ${#errors[@]} > 0 )); then
     print -r -- "${(j:, :)errors}"
@@ -129,13 +159,15 @@ PWD: /tmp/test
     anthropic) _zsh_ai_cmd_anthropic_call "$input" "$prompt" ;;
     openai)    _zsh_ai_cmd_openai_call "$input" "$prompt" ;;
     ollama)    _zsh_ai_cmd_ollama_call "$input" "$prompt" ;;
+    lmstudio)  _zsh_ai_cmd_lmstudio_call "$input" "$prompt" ;;
     deepseek)  _zsh_ai_cmd_deepseek_call "$input" "$prompt" ;;
     gemini)    _zsh_ai_cmd_gemini_call "$input" "$prompt" ;;
-    copilot)   _zsh_ai_cmd_copilot_call "$input" "$prompt" ;;
-    synthetic) _zsh_ai_cmd_synthetic_call "$input" "$prompt" ;;
-    nvidia)    _zsh_ai_cmd_nvidia_call "$input" "$prompt" ;;
-    cerebras)  _zsh_ai_cmd_cerebras_call "$input" "$prompt" ;;
-    groq)      _zsh_ai_cmd_groq_call "$input" "$prompt" ;;
+    copilot)     _zsh_ai_cmd_copilot_call "$input" "$prompt" ;;
+    claude-code) _zsh_ai_cmd_claude_code_call "$input" "$prompt" ;;
+    synthetic)   _zsh_ai_cmd_synthetic_call "$input" "$prompt" ;;
+    nvidia)      _zsh_ai_cmd_nvidia_call "$input" "$prompt" ;;
+    cerebras)    _zsh_ai_cmd_cerebras_call "$input" "$prompt" ;;
+    groq)        _zsh_ai_cmd_groq_call "$input" "$prompt" ;;
     *) print -u2 "Unknown provider: $ZSH_AI_CMD_PROVIDER"; return 1 ;;
   esac
 }
@@ -156,18 +188,20 @@ run_test() {
   fi
 
   local validation
-  validation=$(validate_output "$output")
+  validation=$(validate_output "$output" "$category")
   local valid_status=$?
 
   if (( valid_status == 0 )); then
     print -P "%F{green}PASS%f"
-    print "  -> $output"
     ((PASS++))
   else
     print -P "%F{red}FAIL%f ($validation)"
-    print "  -> $output"
     ((FAIL++))
   fi
+  local line
+  for line in "${(@f)output}"; do
+    print "  -> $line"
+  done
 }
 
 get_model_name() {
@@ -175,13 +209,15 @@ get_model_name() {
     anthropic) print "$ZSH_AI_CMD_ANTHROPIC_MODEL" ;;
     openai)    print "$ZSH_AI_CMD_OPENAI_MODEL" ;;
     ollama)    print "$ZSH_AI_CMD_OLLAMA_MODEL" ;;
+    lmstudio)  print "$ZSH_AI_CMD_LMSTUDIO_MODEL" ;;
     deepseek)  print "$ZSH_AI_CMD_DEEPSEEK_MODEL" ;;
     gemini)    print "$ZSH_AI_CMD_GEMINI_MODEL" ;;
-    copilot)   print "$ZSH_AI_CMD_COPILOT_MODEL" ;;
-    synthetic) print "$ZSH_AI_CMD_SYNTHETIC_MODEL" ;;
-    nvidia)    print "$ZSH_AI_CMD_NVIDIA_MODEL" ;;
-    cerebras)  print "$ZSH_AI_CMD_CEREBRAS_MODEL" ;;
-    groq)      print "$ZSH_AI_CMD_GROQ_MODEL" ;;
+    copilot)     print "$ZSH_AI_CMD_COPILOT_MODEL" ;;
+    claude-code) print "${ZSH_AI_CMD_CLAUDE_CODE_MODEL:-default}" ;;
+    synthetic)   print "$ZSH_AI_CMD_SYNTHETIC_MODEL" ;;
+    nvidia)      print "$ZSH_AI_CMD_NVIDIA_MODEL" ;;
+    cerebras)    print "$ZSH_AI_CMD_CEREBRAS_MODEL" ;;
+    groq)        print "$ZSH_AI_CMD_GROQ_MODEL" ;;
   esac
 }
 

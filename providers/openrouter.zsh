@@ -1,25 +1,35 @@
 # providers/openrouter.zsh - OpenRouter API provider
 # OpenRouter provides a unified API for multiple LLM providers
-# Uses OpenAI-compatible format
+# Uses OpenAI-compatible format with structured outputs
 
 typeset -g ZSH_AI_CMD_OPENROUTER_MODEL=${ZSH_AI_CMD_OPENROUTER_MODEL:-'openai/gpt-oss-120b:free'}
 typeset -g ZSH_AI_CMD_OPENROUTER_BASE_URL=${ZSH_AI_CMD_OPENROUTER_BASE_URL:-'https://openrouter.ai/api/v1/chat/completions'}
 
 _zsh_ai_cmd_openrouter_call() {
   local input=$1
-  local prompt=$2
+  local prompt=$2"$_ZSH_AI_CMD_PROMPT_STRUCTURED"
 
   local payload
   payload=$(command jq -nc \
     --arg model "$ZSH_AI_CMD_OPENROUTER_MODEL" \
     --arg system "$prompt" \
     --arg content "$input" \
+    --argjson schema "$_ZSH_AI_CMD_SCHEMA" \
     '{
       model: $model,
+      max_tokens: 1024,
       messages: [
         {role: "system", content: $system},
         {role: "user", content: $content}
-      ]
+      ],
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: "shell_command",
+          schema: $schema,
+          strict: true
+        }
+      }
     }')
 
   local response
@@ -50,8 +60,8 @@ _zsh_ai_cmd_openrouter_call() {
     return 1
   fi
 
-  # Extract content from response
-  print -r -- "$response" | command jq -re '.choices[0].message.content // empty' 2>/dev/null
+  # Extract suggestions from response (wire format: D/S<TAB>command per line)
+  _zsh_ai_cmd_extract "$response" '.choices[0].message.content'
 }
 
 _zsh_ai_cmd_openrouter_key_error() {

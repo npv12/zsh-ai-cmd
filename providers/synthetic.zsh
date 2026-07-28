@@ -7,19 +7,29 @@ typeset -g ZSH_AI_CMD_SYNTHETIC_BASE_URL=${ZSH_AI_CMD_SYNTHETIC_BASE_URL:-'https
 
 _zsh_ai_cmd_synthetic_call() {
   local input=$1
-  local prompt=$2
+  local prompt=$2"$_ZSH_AI_CMD_PROMPT_STRUCTURED"
 
   local payload
   payload=$(command jq -nc \
     --arg model "$ZSH_AI_CMD_SYNTHETIC_MODEL" \
     --arg system "$prompt" \
     --arg content "$input" \
+    --argjson schema "$_ZSH_AI_CMD_SCHEMA" \
     '{
       model: $model,
+      max_tokens: 1024,
       messages: [
         {role: "system", content: $system},
         {role: "user", content: $content}
-      ]
+      ],
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: "shell_command",
+          schema: $schema,
+          strict: true
+        }
+      }
     }')
 
   local response curl_exit http_status
@@ -75,8 +85,8 @@ _zsh_ai_cmd_synthetic_call() {
     return 1
   fi
 
-  # Extract content
-  print -r -- "$response" | command jq -re '.choices[0].message.content // empty' 2>/dev/null
+  # Extract suggestions from response (wire format: D/S<TAB>command per line)
+  _zsh_ai_cmd_extract "$response" '.choices[0].message.content'
 }
 
 _zsh_ai_cmd_synthetic_key_error() {
@@ -88,8 +98,4 @@ _zsh_ai_cmd_synthetic_key_error() {
   print -u2 ""
   print -u2 "Or store in macOS Keychain:"
   print -u2 "  security add-generic-password -s 'synthetic-api-key' -a '\$USER' -w '...'"
-  print -u2 ""
-  print -u2 "Current configuration:"
-  print -u2 "  Model: $ZSH_AI_CMD_SYNTHETIC_MODEL"
-  print -u2 "  Base URL: $ZSH_AI_CMD_SYNTHETIC_BASE_URL"
 }
