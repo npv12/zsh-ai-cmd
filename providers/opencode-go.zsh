@@ -65,6 +65,47 @@ Respond with valid JSON only. Format: {\"command\": \"best command\", \"destruct
   _zsh_ai_cmd_extract "$response" '.choices[0].message.content'
 }
 
+# Chat variant: used by _zsh_ai_cmd_chat for programmatic callers (ai, generate_commit).
+# Difference from _call:
+# - Does NOT prepend $_ZSH_AI_CMD_PROMPT_STRUCTURED (caller's prompt controls output)
+# - Does NOT use json_object response format (supports markdown/plain text/custom JSON)
+# - Returns raw .choices[0].message.content (no wire format conversion)
+_zsh_ai_cmd_opencode_go_chat() {
+  local input=$1
+  local prompt=$2
+
+  local payload
+  payload=$(command jq -nc \
+    --arg model "$ZSH_AI_CMD_OPENCODE_GO_MODEL" \
+    --arg system "$prompt" \
+    --arg content "$input" \
+    '{
+      model: $model,
+      max_tokens: 4096,
+      messages: [
+        {role: "system", content: $system},
+        {role: "user", content: $content}
+      ]
+    }')
+
+  local response
+  response=$(command curl -sS --max-time 60 "$ZSH_AI_CMD_OPENCODE_GO_BASE_URL" \
+    -H "Content-Type: application/json" \
+    -H "Authorization: Bearer $OPENCODE_GO_API_KEY" \
+    -d "$payload" 2>/dev/null)
+
+  # Check for API error
+  local error_msg
+  error_msg=$(print -r -- "$response" | command jq -re '.error.message // empty' 2>/dev/null)
+  if [[ -n $error_msg ]]; then
+    print -u2 "zsh-ai-cmd [opencode-go]: $error_msg"
+    return 1
+  fi
+
+  # Extract raw content — no fromjson/JQ_EMIT, caller's prompt owns the format
+  print -r -- "$response" | command jq -re '.choices[0].message.content // empty' 2>/dev/null
+}
+
 _zsh_ai_cmd_opencode_go_key_error() {
   print -u2 ""
   print -u2 "zsh-ai-cmd: OPENCODE_GO_API_KEY not found"

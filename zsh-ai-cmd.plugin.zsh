@@ -507,7 +507,7 @@ _zsh_ai_cmd_chat() {
       response=$(_zsh_ai_cmd_groq_call "$user_prompt" "$full_prompt" 2>/dev/null)
       ;;
     opencode-go)
-      response=$(_zsh_ai_cmd_opencode_go_call "$user_prompt" "$full_prompt" 2>/dev/null)
+      response=$(_zsh_ai_cmd_opencode_go_chat "$user_prompt" "$full_prompt" 2>/dev/null)
       ;;
     *)
       print -u2 "zsh-ai-cmd: Unknown provider '$ZSH_AI_CMD_PROVIDER'"
