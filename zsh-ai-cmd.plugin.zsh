@@ -25,7 +25,7 @@ typeset -g ZSH_AI_CMD_KEYCHAIN_NAME=${ZSH_AI_CMD_KEYCHAIN_NAME:-'${provider}-api
 # Examples: 'pass ${provider}-api-key', 'secret-tool lookup service ${provider}'
 typeset -g ZSH_AI_CMD_API_KEY_COMMAND=${ZSH_AI_CMD_API_KEY_COMMAND:-''}
 
-# Provider selection (anthropic, openai, gemini, deepseek, ollama, copilot, openrouter, synthetic, nvidia, cerebras, groq)
+# Provider selection (anthropic, openai, gemini, deepseek, ollama, copilot, openrouter, synthetic, nvidia, cerebras, groq, opencode-go)
 typeset -g ZSH_AI_CMD_PROVIDER=${ZSH_AI_CMD_PROVIDER:-'anthropic'}
 
 # Legacy model variable maps to anthropic model for backwards compatibility
@@ -114,6 +114,7 @@ source "${0:a:h}/providers/synthetic.zsh"
 source "${0:a:h}/providers/nvidia.zsh"
 source "${0:a:h}/providers/cerebras.zsh"
 source "${0:a:h}/providers/groq.zsh"
+source "${0:a:h}/providers/opencode-go.zsh"
 
 # ============================================================================
 # Ghost Text Display
@@ -285,6 +286,7 @@ _zsh_ai_cmd_call_api() {
     nvidia)      _zsh_ai_cmd_nvidia_call "$input" "$prompt" ;;
     cerebras)    _zsh_ai_cmd_cerebras_call "$input" "$prompt" ;;
     groq)        _zsh_ai_cmd_groq_call "$input" "$prompt" ;;
+    opencode-go) _zsh_ai_cmd_opencode_go_call "$input" "$prompt" ;;
     *) print -u2 "zsh-ai-cmd: Unknown provider '$ZSH_AI_CMD_PROVIDER'"; return 1 ;;
   esac
 }
@@ -504,6 +506,9 @@ _zsh_ai_cmd_chat() {
     groq)
       response=$(_zsh_ai_cmd_groq_call "$user_prompt" "$full_prompt" 2>/dev/null)
       ;;
+    opencode-go)
+      response=$(_zsh_ai_cmd_opencode_go_call "$user_prompt" "$full_prompt" 2>/dev/null)
+      ;;
     *)
       print -u2 "zsh-ai-cmd: Unknown provider '$ZSH_AI_CMD_PROVIDER'"
       return 1
@@ -528,7 +533,8 @@ _zsh_ai_cmd_get_key() {
   # LMStudio, Ollama, Copilot, and Claude Code don't need a key
   [[ $provider == lmstudio || $provider == ollama || $provider == copilot || $provider == claude-code ]] && return 0
 
-  local key_var="${(U)provider}_API_KEY"
+  # Normalize provider name for env var lookup (hyphens → underscores)
+  local key_var="${${(U)provider}//-/_}_API_KEY"
   local keychain_name="${(e)ZSH_AI_CMD_KEYCHAIN_NAME}"
 
   # Check env var

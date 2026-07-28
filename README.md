@@ -16,7 +16,7 @@ git clone https://github.com/npv12/zsh-ai-cmd ~/.zsh-ai-cmd
 source ~/.zsh-ai-cmd/zsh-ai-cmd.plugin.zsh
 
 # Choose your provider (default: anthropic)
-export ZSH_AI_CMD_PROVIDER='anthropic'  # or: openai, gemini, deepseek, ollama, copilot, claude-code, lmstudio, openrouter, synthetic, nvidia, cerebras, groq
+export ZSH_AI_CMD_PROVIDER='anthropic'  # or: openai, gemini, deepseek, ollama, copilot, claude-code, lmstudio, openrouter, synthetic, nvidia, cerebras, groq, opencode-go
 
 # Set API key for your chosen provider
 export ANTHROPIC_API_KEY='sk-ant-...'
@@ -28,6 +28,7 @@ export SYNTHETIC_API_KEY='...'
 export NVIDIA_API_KEY='nvapi-...'
 export CEREBRAS_API_KEY='...'
 export GROQ_API_KEY='gsk_...'
+export OPENCODE_GO_API_KEY='...'            # Get from: pass tokens/opencode
 # Ollama and Copilot need no key (local services)
 # Claude Code uses your existing Claude subscription (requires: npm install -g @anthropic-ai/claude-code && claude login)
 
@@ -54,7 +55,7 @@ suggestion and can't flag destructive commands.
 ## Configuration
 
 ```sh
-ZSH_AI_CMD_PROVIDER='anthropic'              # Provider: anthropic, openai, gemini, deepseek, ollama, copilot, claude-code, lmstudio, openrouter, synthetic, nvidia, cerebras, groq
+ZSH_AI_CMD_PROVIDER='anthropic'              # Provider: anthropic, openai, gemini, deepseek, ollama, copilot, claude-code, lmstudio, openrouter, synthetic, nvidia, cerebras, groq, opencode-go
 ZSH_AI_CMD_KEY='^z'                          # Trigger key (default: Ctrl+Z)
 ZSH_AI_CMD_HIGHLIGHT='fg=8'                  # Ghost text style (zsh region_highlight format)
 ZSH_AI_CMD_HIGHLIGHT_DESTRUCTIVE='fg=red'    # Ghost text style for destructive suggestions
@@ -100,6 +101,11 @@ ZSH_AI_CMD_CEREBRAS_BASE_URL='https://api.cerebras.ai/v1/chat/completions'
 # Groq provider (OpenAI-compatible Chat Completions API)
 ZSH_AI_CMD_GROQ_MODEL='llama-3.3-70b-versatile'
 ZSH_AI_CMD_GROQ_BASE_URL='https://api.groq.com/openai/v1/chat/completions'
+
+# OpenCode Go provider (subscription-based OpenAI-compatible API)
+ZSH_AI_CMD_OPENCODE_GO_MODEL='deepseek-v4-flash'
+ZSH_AI_CMD_OPENCODE_GO_BASE_URL='https://opencode.ai/zen/go/v1/chat/completions'
+# Get API key: pass tokens/opencode or https://opencode.ai/auth
 ```
 
 ## Custom API Key Retrieval

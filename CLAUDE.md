@@ -27,6 +27,14 @@ The main plugin lives in @zsh-ai-cmd.plugin.zsh with provider implementations in
  | NVIDIA     | `providers/nvidia.zsh`        | `openai/gpt-oss-120b`          | `NVIDIA_API_KEY`        | `ZSH_AI_CMD_NVIDIA_BASE_URL`      |
  | Cerebras   | `providers/cerebras.zsh`      | `gpt-oss-120b`                 | `CEREBRAS_API_KEY`      | `ZSH_AI_CMD_CEREBRAS_BASE_URL`    |
  | Groq       | `providers/groq.zsh`          | `llama-3.3-70b-versatile`      | `GROQ_API_KEY`          | `ZSH_AI_CMD_GROQ_BASE_URL`        |
+ | OpenCode Go| `providers/opencode-go.zsh`   | `deepseek-v4-flash`            | `OPENCODE_GO_API_KEY`   | `ZSH_AI_CMD_OPENCODE_GO_BASE_URL` |
+
+**OpenCode Go Notes:**
+- Endpoint: `https://opencode.ai/zen/go/v1/chat/completions`
+- API key from `pass tokens/opencode` or opencode.ai/auth
+- OpenAI-compatible, but only supports `json_object` mode (NOT `json_schema`)
+- `deepseek-v4-flash` is a reasoning model — it burns ~500-1500 tokens on "thinking" before emitting content, so `max_tokens` must be at least 4096 and curl timeout at least 60s
+- Subscription-based access to open coding models
 
 **Synthetic Notes:**
 - Models must be prefixed with `hf:` (e.g., `hf:moonshotai/Kimi-K2.5`)

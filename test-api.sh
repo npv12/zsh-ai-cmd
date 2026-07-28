@@ -1,6 +1,6 @@
 #!/usr/bin/env zsh
 # test-api.sh - Validate API responses for format compliance
-# Usage: ./test-api.sh [--provider anthropic|openai|ollama|lmstudio|deepseek|gemini|copilot|claude-code|synthetic|nvidia|cerebras|groq]
+# Usage: ./test-api.sh [--provider anthropic|openai|ollama|lmstudio|deepseek|gemini|copilot|claude-code|synthetic|nvidia|cerebras|groq|opencode-go]
 
 set -uo pipefail
 
@@ -11,7 +11,7 @@ typeset -g ZSH_AI_CMD_PROVIDER=${ZSH_AI_CMD_PROVIDER:-'anthropic'}
 while [[ $# -gt 0 ]]; do
   case $1 in
     --provider|-p) ZSH_AI_CMD_PROVIDER=$2; shift 2 ;;
-    --help|-h) print "Usage: $0 [--provider anthropic|openai|ollama|lmstudio|deepseek|gemini|copilot|claude-code|synthetic|nvidia|cerebras|groq]"; exit 0 ;;
+    --help|-h) print "Usage: $0 [--provider anthropic|openai|ollama|lmstudio|deepseek|gemini|copilot|claude-code|synthetic|nvidia|cerebras|groq|opencode-go]"; exit 0 ;;
     *) print -u2 "Unknown option: $1"; exit 1 ;;
   esac
 done
@@ -42,6 +42,7 @@ source "${SCRIPT_DIR}/providers/synthetic.zsh"
 source "${SCRIPT_DIR}/providers/nvidia.zsh"
 source "${SCRIPT_DIR}/providers/cerebras.zsh"
 source "${SCRIPT_DIR}/providers/groq.zsh"
+source "${SCRIPT_DIR}/providers/opencode-go.zsh"
 
 # Get API key for current provider
 get_api_key() {
@@ -168,6 +169,7 @@ PWD: /tmp/test
     nvidia)      _zsh_ai_cmd_nvidia_call "$input" "$prompt" ;;
     cerebras)    _zsh_ai_cmd_cerebras_call "$input" "$prompt" ;;
     groq)        _zsh_ai_cmd_groq_call "$input" "$prompt" ;;
+    opencode-go) _zsh_ai_cmd_opencode_go_call "$input" "$prompt" ;;
     *) print -u2 "Unknown provider: $ZSH_AI_CMD_PROVIDER"; return 1 ;;
   esac
 }
@@ -218,6 +220,7 @@ get_model_name() {
     nvidia)      print "$ZSH_AI_CMD_NVIDIA_MODEL" ;;
     cerebras)    print "$ZSH_AI_CMD_CEREBRAS_MODEL" ;;
     groq)        print "$ZSH_AI_CMD_GROQ_MODEL" ;;
+    opencode-go) print "$ZSH_AI_CMD_OPENCODE_GO_MODEL" ;;
   esac
 }
 
