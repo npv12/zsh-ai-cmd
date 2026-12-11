@@ -2,7 +2,7 @@
 # zsh-ai-cmd.plugin.zsh - AI shell suggestions with ghost text
 # Ctrl+Z requests a suggestion; press again to cycle alternatives (or re-roll
 # when there is only one). Tab accepts, keep typing to refine/dismiss.
-# External deps: curl, jq, security (macOS Keychain)
+# Providers: openai, openrouter, opencode (Go). External deps: curl, jq
 
 # Prevent double-loading (creates nested widget wrappers)
 (( ${+functions[_zsh_ai_cmd_suggest]} )) && return
@@ -15,22 +15,17 @@ typeset -g ZSH_AI_CMD_DEBUG=${ZSH_AI_CMD_DEBUG:-false}
 typeset -g ZSH_AI_CMD_LOG=${ZSH_AI_CMD_LOG:-/tmp/zsh-ai-cmd.log}
 typeset -g ZSH_AI_CMD_HIGHLIGHT=${ZSH_AI_CMD_HIGHLIGHT:-'fg=8'}
 typeset -g ZSH_AI_CMD_HIGHLIGHT_DESTRUCTIVE=${ZSH_AI_CMD_HIGHLIGHT_DESTRUCTIVE:-'fg=red'}
+typeset -g ZSH_AI_CMD_PROVIDER=${ZSH_AI_CMD_PROVIDER:-'openai'}
+# Empty means the provider default (see provider.zsh)
+typeset -g ZSH_AI_CMD_MODEL=${ZSH_AI_CMD_MODEL:-''}
+typeset -g ZSH_AI_CMD_BASE_URL=${ZSH_AI_CMD_BASE_URL:-''}
+typeset -g ZSH_AI_CMD_TIMEOUT=${ZSH_AI_CMD_TIMEOUT:-60}
 
-# Keychain entry name for API key lookup. Single quotes delay ${provider} expansion
-# until _zsh_ai_cmd_get_key() runs. Override with a literal name if needed.
-typeset -g ZSH_AI_CMD_KEYCHAIN_NAME=${ZSH_AI_CMD_KEYCHAIN_NAME:-'${provider}-api-key'}
-
-# Custom command for API key retrieval. Uses ${provider} expansion at runtime.
-# If command returns empty/fails, falls back to macOS Keychain.
-# Examples: 'pass ${provider}-api-key', 'secret-tool lookup service ${provider}'
+# Command printing the API key; ${provider} expands at call time.
+# Example: 'pass show tokens/${provider}'
 typeset -g ZSH_AI_CMD_API_KEY_COMMAND=${ZSH_AI_CMD_API_KEY_COMMAND:-''}
 
-# Provider selection (anthropic, openai, gemini, deepseek, ollama, copilot, openrouter, synthetic, nvidia, cerebras, groq, opencode-go)
-typeset -g ZSH_AI_CMD_PROVIDER=${ZSH_AI_CMD_PROVIDER:-'anthropic'}
-
-# Legacy model variable maps to anthropic model for backwards compatibility
-typeset -g ZSH_AI_CMD_MODEL=${ZSH_AI_CMD_MODEL:-'claude-haiku-4-5-20251001'}
-typeset -g ZSH_AI_CMD_ANTHROPIC_MODEL=${ZSH_AI_CMD_ANTHROPIC_MODEL:-$ZSH_AI_CMD_MODEL}
+typeset -g _ZSH_AI_CMD_VERSION=${$(<"${0:a:h}/VERSION")#v}
 
 # ============================================================================
 # Internal State
@@ -101,20 +96,7 @@ _zsh_ai_cmd_sanitize() {
 # System Prompt and Providers
 # ============================================================================
 source "${0:a:h}/prompt.zsh"
-source "${0:a:h}/providers/anthropic.zsh"
-source "${0:a:h}/providers/openai.zsh"
-source "${0:a:h}/providers/ollama.zsh"
-source "${0:a:h}/providers/lmstudio.zsh"
-source "${0:a:h}/providers/deepseek.zsh"
-source "${0:a:h}/providers/gemini.zsh"
-source "${0:a:h}/providers/copilot.zsh"
-source "${0:a:h}/providers/claude-code.zsh"
-source "${0:a:h}/providers/openrouter.zsh"
-source "${0:a:h}/providers/synthetic.zsh"
-source "${0:a:h}/providers/nvidia.zsh"
-source "${0:a:h}/providers/cerebras.zsh"
-source "${0:a:h}/providers/groq.zsh"
-source "${0:a:h}/providers/opencode-go.zsh"
+source "${0:a:h}/provider.zsh"
 
 # ============================================================================
 # Ghost Text Display
@@ -246,10 +228,7 @@ _zsh_ai_cmd_pre_redraw() {
 # API Call Dispatcher
 # ============================================================================
 
-_zsh_ai_cmd_call_api() {
-  local input=$1
-
-  # Lazy OS detection
+_zsh_ai_cmd_detect_env() {
   if [[ -z $_ZSH_AI_CMD_OS ]]; then
     if [[ $OSTYPE == darwin* ]]; then
       _ZSH_AI_CMD_OS="macOS $(sw_vers -productVersion 2>/dev/null || print 'unknown')"
@@ -258,37 +237,24 @@ _zsh_ai_cmd_call_api() {
     fi
   fi
 
-  # Lazy capability detection (pure zsh: $commands hash lookup, no subprocesses)
+  # Pure zsh $commands lookup. The trailing space marks detection as done
+  # even when nothing is found.
   if [[ -z $_ZSH_AI_CMD_CAPS ]]; then
-    local _tool _present=()
-    for _tool in $ZSH_AI_CMD_PROBE_TOOLS; do
-      (( $+commands[$_tool] )) && _present+=$_tool
+    local tool present=()
+    for tool in $ZSH_AI_CMD_PROBE_TOOLS; do
+      (( $+commands[$tool] )) && present+=$tool
     done
-    # Sentinel space marks detection as done even when nothing is found,
-    # so we don't re-probe on every call.
-    _ZSH_AI_CMD_CAPS="${(j:, :)_present} "
+    _ZSH_AI_CMD_CAPS="${(j:, :)present} "
   fi
+}
 
-  local context="${(e)_ZSH_AI_CMD_CONTEXT}"
-  local prompt="${_ZSH_AI_CMD_PROMPT}"$'\n'"${context}"
-
-  case $ZSH_AI_CMD_PROVIDER in
-    anthropic) _zsh_ai_cmd_anthropic_call "$input" "$prompt" ;;
-    openai)    _zsh_ai_cmd_openai_call "$input" "$prompt" ;;
-    ollama)    _zsh_ai_cmd_ollama_call "$input" "$prompt" ;;
-    lmstudio)  _zsh_ai_cmd_lmstudio_call "$input" "$prompt" ;;
-    deepseek)  _zsh_ai_cmd_deepseek_call "$input" "$prompt" ;;
-    gemini)    _zsh_ai_cmd_gemini_call "$input" "$prompt" ;;
-    copilot)     _zsh_ai_cmd_copilot_call "$input" "$prompt" ;;
-    claude-code) _zsh_ai_cmd_claude_code_call "$input" "$prompt" ;;
-    openrouter)  _zsh_ai_cmd_openrouter_call "$input" "$prompt" ;;
-    synthetic)   _zsh_ai_cmd_synthetic_call "$input" "$prompt" ;;
-    nvidia)      _zsh_ai_cmd_nvidia_call "$input" "$prompt" ;;
-    cerebras)    _zsh_ai_cmd_cerebras_call "$input" "$prompt" ;;
-    groq)        _zsh_ai_cmd_groq_call "$input" "$prompt" ;;
-    opencode-go) _zsh_ai_cmd_opencode_go_call "$input" "$prompt" ;;
-    *) print -u2 "zsh-ai-cmd: Unknown provider '$ZSH_AI_CMD_PROVIDER'"; return 1 ;;
-  esac
+_zsh_ai_cmd_call_api() {
+  local input=$1
+  _zsh_ai_cmd_detect_env
+  local prompt="${_ZSH_AI_CMD_PROMPT}"$'\n'"${(e)_ZSH_AI_CMD_CONTEXT}${_ZSH_AI_CMD_PROMPT_STRUCTURED}"
+  local content
+  content=$(_zsh_ai_cmd_request "$prompt" "$input" schema) || return 1
+  _zsh_ai_cmd_extract "$content"
 }
 
 # ============================================================================
@@ -309,7 +275,12 @@ _zsh_ai_cmd_suggest() {
 
   [[ -z $BUFFER ]] && return
 
-  _zsh_ai_cmd_get_key || { BUFFER=""; zle accept-line; return 1; }
+  local errfile=$(mktemp)
+  if ! _zsh_ai_cmd_get_key 2>"$errfile"; then
+    zle -M "$(<"$errfile")"
+    rm -f "$errfile"
+    return 1
+  fi
 
   # Show spinner
   local spinner='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
@@ -318,14 +289,14 @@ _zsh_ai_cmd_suggest() {
   # Start API call in background (suppress job control noise)
   local tmpfile=$(mktemp)
   setopt local_options no_notify no_monitor clobber
-  ( _zsh_ai_cmd_call_api "$BUFFER" > "$tmpfile" ) &!
+  ( _zsh_ai_cmd_call_api "$BUFFER" >"$tmpfile" 2>"$errfile" ) &!
   local pid=$!
 
   # Animate spinner while waiting
   while kill -0 $pid 2>/dev/null; do
     POSTDISPLAY="   ${spinner:$((i % 10)):1}"
     zle -R
-    read -t 0.1 -k 1 && { kill $pid 2>/dev/null; POSTDISPLAY=""; rm -f "$tmpfile"; return; }
+    read -t 0.1 -k 1 && { kill $pid 2>/dev/null; POSTDISPLAY=""; rm -f "$tmpfile" "$errfile"; return; }
     ((i++))
   done
   wait $pid 2>/dev/null
@@ -333,9 +304,10 @@ _zsh_ai_cmd_suggest() {
   # Parse provider wire format: one suggestion per line, "D<TAB>command" for
   # destructive commands, "S<TAB>command" otherwise. Each command is sanitized
   # individually (security: strip control chars, newlines, escapes).
-  local raw
+  local raw err
   raw=$(<"$tmpfile")
-  rm -f "$tmpfile"
+  err=$(<"$errfile")
+  rm -f "$tmpfile" "$errfile"
 
   local -a suggestions destructive
   local line flag cmd existing
@@ -366,7 +338,7 @@ _zsh_ai_cmd_suggest() {
     zle -R
   else
     POSTDISPLAY=""
-    zle -M "zsh-ai-cmd: no suggestion"
+    zle -M "${err:-zsh-ai-cmd: no suggestion}"
   fi
 }
 
@@ -412,7 +384,6 @@ _zsh_ai_cmd_line_finish() {
 # Widget Registration
 # ============================================================================
 
-zle -N zle-line-finish _zsh_ai_cmd_line_finish
 zle -N _zsh_ai_cmd_suggest
 zle -N _zsh_ai_cmd_accept
 zle -N _zsh_ai_cmd_accept_arrow
@@ -420,107 +391,29 @@ zle -N _zsh_ai_cmd_accept_arrow
 # Only permanent binding: the trigger key
 bindkey "$ZSH_AI_CMD_KEY" _zsh_ai_cmd_suggest
 
-# Pre-redraw hook for buffer change detection (replaces widget wrapping)
-# Use add-zle-hook-widget if available (supports chaining), otherwise direct assignment
-autoload -Uz add-zle-hook-widget 2>/dev/null
-if (( $+functions[add-zle-hook-widget] )); then
-  add-zle-hook-widget line-pre-redraw _zsh_ai_cmd_pre_redraw
-else
-  zle -N zle-line-pre-redraw _zsh_ai_cmd_pre_redraw
-fi
+# Hooks are chained so frameworks that own zle-line-finish (z4h) keep working
+autoload -Uz add-zle-hook-widget
+add-zle-hook-widget line-pre-redraw _zsh_ai_cmd_pre_redraw
+add-zle-hook-widget line-finish _zsh_ai_cmd_line_finish
 
 # ============================================================================
 # Generic Chat API (for programmatic use)
 # ============================================================================
 
+# Usage: _zsh_ai_cmd_chat <system> <user> [text|json]
+# Prints the raw model reply. json requests a JSON object response.
 _zsh_ai_cmd_chat() {
   emulate -L zsh
+  local system_prompt=$1 user_prompt=$2 format=${3:-text}
 
-  local system_prompt="${1:-}"
-  local user_prompt="${2:-}"
-
-  if [[ -z "$system_prompt" || -z "$user_prompt" ]]; then
-    print -u2 "Error: missing prompts."
-    print -u2 "Usage: _zsh_ai_cmd_chat <system_prompt> <user_prompt>"
+  if [[ -z $system_prompt || -z $user_prompt ]]; then
+    print -u2 "Usage: _zsh_ai_cmd_chat <system_prompt> <user_prompt> [text|json]"
     return 1
   fi
 
-  # Ensure API key is loaded
   _zsh_ai_cmd_get_key || return 1
-
-  # Lazy OS detection
-  if [[ -z $_ZSH_AI_CMD_OS ]]; then
-    if [[ $OSTYPE == darwin* ]]; then
-      _ZSH_AI_CMD_OS="macOS $(sw_vers -productVersion 2>/dev/null || print 'unknown')"
-    else
-      _ZSH_AI_CMD_OS="Linux"
-    fi
-  fi
-
-  # Set up environment for the call
-  local _ZSH_AI_CMD_SUGGESTION
-  local context="${(e)_ZSH_AI_CMD_CONTEXT}"
-  local full_prompt="${system_prompt}"$'\n'"${context}"
-
-  # Create temp file for response
-  local tmpfile=$(mktemp)
-  local response
-
-  case $ZSH_AI_CMD_PROVIDER in
-    anthropic)
-      response=$(_zsh_ai_cmd_anthropic_call "$user_prompt" "$full_prompt" 2>/dev/null)
-      ;;
-    openai)
-      response=$(_zsh_ai_cmd_openai_call "$user_prompt" "$full_prompt" 2>/dev/null)
-      ;;
-    ollama)
-      response=$(_zsh_ai_cmd_ollama_call "$user_prompt" "$full_prompt" 2>/dev/null)
-      ;;
-    deepseek)
-      response=$(_zsh_ai_cmd_deepseek_call "$user_prompt" "$full_prompt" 2>/dev/null)
-      ;;
-    gemini)
-      response=$(_zsh_ai_cmd_gemini_call "$user_prompt" "$full_prompt" 2>/dev/null)
-      ;;
-    copilot)
-      response=$(_zsh_ai_cmd_copilot_call "$user_prompt" "$full_prompt" 2>/dev/null)
-      ;;
-    lmstudio)
-      response=$(_zsh_ai_cmd_lmstudio_call "$user_prompt" "$full_prompt" 2>/dev/null)
-      ;;
-    claude-code)
-      response=$(_zsh_ai_cmd_claude_code_call "$user_prompt" "$full_prompt" 2>/dev/null)
-      ;;
-    openrouter)
-      response=$(_zsh_ai_cmd_openrouter_call "$user_prompt" "$full_prompt" 2>/dev/null)
-      ;;
-    synthetic)
-      response=$(_zsh_ai_cmd_synthetic_call "$user_prompt" "$full_prompt" 2>/dev/null)
-      ;;
-    nvidia)
-      response=$(_zsh_ai_cmd_nvidia_call "$user_prompt" "$full_prompt" 2>/dev/null)
-      ;;
-    cerebras)
-      response=$(_zsh_ai_cmd_cerebras_call "$user_prompt" "$full_prompt" 2>/dev/null)
-      ;;
-    groq)
-      response=$(_zsh_ai_cmd_groq_call "$user_prompt" "$full_prompt" 2>/dev/null)
-      ;;
-    opencode-go)
-      response=$(_zsh_ai_cmd_opencode_go_chat "$user_prompt" "$full_prompt" 2>/dev/null)
-      ;;
-    *)
-      print -u2 "zsh-ai-cmd: Unknown provider '$ZSH_AI_CMD_PROVIDER'"
-      return 1
-      ;;
-  esac
-
-  if [[ -n $response ]]; then
-    printf "%s\n" "$response"
-    return 0
-  else
-    return 1
-  fi
+  _zsh_ai_cmd_detect_env
+  _zsh_ai_cmd_request "${system_prompt}"$'\n'"${(e)_ZSH_AI_CMD_CONTEXT}" "$user_prompt" "$format"
 }
 
 # ============================================================================
@@ -528,59 +421,22 @@ _zsh_ai_cmd_chat() {
 # ============================================================================
 
 _zsh_ai_cmd_get_key() {
-  local provider="${(L)ZSH_AI_CMD_PROVIDER}"  # Normalize provider to lowercase
+  local REPLY
+  _zsh_ai_cmd_provider || return 1
+  local provider=$REPLY
+  local key_var=${(U)provider}_API_KEY
+  [[ -n ${(P)key_var:-} ]] && return 0
 
-  # LMStudio, Ollama, Copilot, and Claude Code don't need a key
-  [[ $provider == lmstudio || $provider == ollama || $provider == copilot || $provider == claude-code ]] && return 0
-
-  # Normalize provider name for env var lookup (hyphens → underscores)
-  local key_var="${${(U)provider}//-/_}_API_KEY"
-  local keychain_name="${(e)ZSH_AI_CMD_KEYCHAIN_NAME}"
-
-  # Check env var
-  [[ -n ${(P)key_var} ]] && return 0
-
-  # Try custom command if configured
   if [[ -n $ZSH_AI_CMD_API_KEY_COMMAND ]]; then
-    local expanded_command="${(e)ZSH_AI_CMD_API_KEY_COMMAND}"
-
-    [[ $ZSH_AI_CMD_DEBUG == true ]] && {
-      print -- "=== $(date '+%Y-%m-%d %H:%M:%S') [get_key] ===" >> $ZSH_AI_CMD_LOG
-      print -- "provider: $provider" >> $ZSH_AI_CMD_LOG
-      print -- "command: $expanded_command" >> $ZSH_AI_CMD_LOG
-    }
-
     local key
-    key=$(eval "$expanded_command" 2>/dev/null)
-
-    if [[ $? -eq 0 && -n $key ]]; then
-      # Sanitize command output (security: strip control chars, escapes)
-      key=$(_zsh_ai_cmd_sanitize "$key")
-
-      [[ $ZSH_AI_CMD_DEBUG == true ]] && {
-        print -- "result: success (${#key} chars after sanitization)" >> $ZSH_AI_CMD_LOG
-        print "" >> $ZSH_AI_CMD_LOG
-      }
-
+    key=$(eval "${(e)ZSH_AI_CMD_API_KEY_COMMAND}" 2>/dev/null)
+    key=$(_zsh_ai_cmd_sanitize "${key%%$'\n'*}")
+    if [[ -n $key ]]; then
       typeset -g "$key_var"="$key"
       return 0
-    else
-      [[ $ZSH_AI_CMD_DEBUG == true ]] && {
-        print -- "result: command failed or returned empty, trying keychain" >> $ZSH_AI_CMD_LOG
-        print "" >> $ZSH_AI_CMD_LOG
-      }
     fi
   fi
 
-  # Try macOS Keychain
-  local key
-  key=$(security find-generic-password -s "$keychain_name" -a "$USER" -w 2>/dev/null)
-  if [[ -n $key ]]; then
-    typeset -g "$key_var"="$key"
-    return 0
-  fi
-
-  # Show provider-specific error
-  "_zsh_ai_cmd_${provider}_key_error"
+  _zsh_ai_cmd_key_error "$provider"
   return 1
 }

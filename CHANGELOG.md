@@ -2,6 +2,26 @@
 
 All notable changes to zsh-ai-cmd are documented in this file.
 
+## [v0.6.0] - 2026-12-11
+
+### Changed
+- Providers reduced to OpenAI-compatible ones: `openai` (default), `openrouter`, `opencode`
+- All requests go through one client in `provider.zsh`; `providers/` removed
+- `ZSH_AI_CMD_MODEL` / `ZSH_AI_CMD_BASE_URL` replace the per-provider `*_MODEL` / `*_BASE_URL` variables
+- `opencode-go` renamed to `opencode`, key env var is now `OPENCODE_API_KEY`
+- `_zsh_ai_cmd_chat` returns the raw reply for every provider and takes an optional `json` format argument
+
+### Fixed
+- OpenCode Go: new endpoint, `x-opencode-session` and `User-Agent` headers (requests failed with `MissingSessionID`)
+- Ctrl+Z no longer clears the buffer when the API key is missing; errors show in the minibuffer
+- `zle-line-finish` is chained via `add-zle-hook-widget` instead of replacing the zsh4humans hook
+- Default OpenRouter model (`openai/gpt-oss-120b:free` is no longer free)
+
+### Removed
+- Anthropic, Gemini, DeepSeek, Ollama, LM Studio, Copilot, Claude Code, Synthetic, NVIDIA, Cerebras and Groq providers
+- macOS Keychain lookup and `ZSH_AI_CMD_KEYCHAIN_NAME` (use `ZSH_AI_CMD_API_KEY_COMMAND` with `security`)
+- `benchmark/`, `test-api-key-command.sh`, `test-openai-base-url.sh`
+
 ## [v0.1.0] - 2026-01-26
 
 ### Added

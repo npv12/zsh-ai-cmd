@@ -8,90 +8,45 @@ zsh-ai-cmd is a zsh plugin that translates natural language to shell commands us
 
 ## Architecture
 
-The main plugin lives in @zsh-ai-cmd.plugin.zsh with provider implementations in `providers/`.
+- `zsh-ai-cmd.plugin.zsh`: widget, ghost text, state machine, key lookup, `_zsh_ai_cmd_chat`
+- `provider.zsh`: the single OpenAI-compatible HTTP client (`_zsh_ai_cmd_request`)
+- `prompt.zsh`: system prompt, JSON schema, wire-format jq filter, context template
 
-### Supported Providers
+### Providers
 
- | Provider   | File                          | Default Model                  | API Key Env Var         | Custom Endpoint Var               |
- | ---------- | ------                        | ---------------                | -----------------       | -------------------               |
- | Anthropic  | `providers/anthropic.zsh`     | `claude-haiku-4-5-20251001`    | `ANTHROPIC_API_KEY`     |                                   |
- | OpenAI     | `providers/openai.zsh`        | `gpt-5.2-2025-12-11`           | `OPENAI_API_KEY`        | `ZSH_AI_CMD_OPENAI_BASE_URL`      |
- | Gemini     | `providers/gemini.zsh`        | `gemini-3-flash-preview`       | `GEMINI_API_KEY`        |                                   |
- | DeepSeek   | `providers/deepseek.zsh`      | `deepseek-chat`                | `DEEPSEEK_API_KEY`      |                                   |
- | Ollama     | `providers/ollama.zsh`        | `mistral-small`                | (none - local)          | `ZSH_AI_CMD_OLLAMA_HOST`          |
- | LMStudio   | `providers/lmstudio.zsh`      | `qwen2.5-coder-7b-instruct`    | (none - local)          | `ZSH_AI_CMD_LMSTUDIO_HOST`        |
- | Copilot    | `providers/copilot.zsh`       | `gpt-4o`                       | (none - local)          | `ZSH_AI_CMD_COPILOT_HOST`         |
- | Claude Code| `providers/claude-code.zsh`   | (CLI default)                  | (none - subscription)   |                                   |
- | OpenRouter | `providers/openrouter.zsh`    | `openai/gpt-oss-120b:free`     | `OPENROUTER_API_KEY`    | `ZSH_AI_CMD_OPENROUTER_BASE_URL`  |
- | Synthetic  | `providers/synthetic.zsh`     | `hf:moonshotai/Kimi-K2.5`      | `SYNTHETIC_API_KEY`     | `ZSH_AI_CMD_SYNTHETIC_BASE_URL`   |
- | NVIDIA     | `providers/nvidia.zsh`        | `openai/gpt-oss-120b`          | `NVIDIA_API_KEY`        | `ZSH_AI_CMD_NVIDIA_BASE_URL`      |
- | Cerebras   | `providers/cerebras.zsh`      | `gpt-oss-120b`                 | `CEREBRAS_API_KEY`      | `ZSH_AI_CMD_CEREBRAS_BASE_URL`    |
- | Groq       | `providers/groq.zsh`          | `llama-3.3-70b-versatile`      | `GROQ_API_KEY`          | `ZSH_AI_CMD_GROQ_BASE_URL`        |
- | OpenCode Go| `providers/opencode-go.zsh`   | `deepseek-v4-flash`            | `OPENCODE_GO_API_KEY`   | `ZSH_AI_CMD_OPENCODE_GO_BASE_URL` |
+Only OpenAI-compatible Chat Completions APIs. Set with `ZSH_AI_CMD_PROVIDER` (default `openai`).
 
-**OpenCode Go Notes:**
-- Endpoint: `https://opencode.ai/zen/go/v1/chat/completions`
-- API key from `pass tokens/opencode` or opencode.ai/auth
-- OpenAI-compatible, but only supports `json_object` mode (NOT `json_schema`)
-- `deepseek-v4-flash` is a reasoning model — it burns ~500-1500 tokens on "thinking" before emitting content, so `max_tokens` must be at least 4096 and curl timeout at least 60s
-- Subscription-based access to open coding models
+| Provider    | Name         | Default Model                       | Key Env Var          |
+| ----------- | ------------ | ----------------------------------- | -------------------- |
+| OpenAI      | `openai`     | `gpt-5.4-nano`                      | `OPENAI_API_KEY`     |
+| OpenRouter  | `openrouter` | `nvidia/nemotron-3.5-super-vl:free` | `OPENROUTER_API_KEY` |
+| OpenCode Go | `opencode`   | `deepseek-v4.1-flash`               | `OPENCODE_API_KEY`   |
 
-**Synthetic Notes:**
-- Models must be prefixed with `hf:` (e.g., `hf:moonshotai/Kimi-K2.5`)
-- Endpoint: `https://api.synthetic.new/openai/v1/chat/completions`
-- Supports both plain text and JSON schema responses
+`ZSH_AI_CMD_MODEL` and `ZSH_AI_CMD_BASE_URL` override the model and URL for whichever provider is active.
 
-Set provider via `ZSH_AI_CMD_PROVIDER='openai'` (default: `anthropic`).
+Per-provider extensions live in `_zsh_ai_cmd_request`:
 
-**Note:** Copilot requires [copilot-api](https://github.com/ericc-ch/copilot-api) to be running. Install and start with `npx copilot-api start`.
-
-**Note:** Claude Code uses your Claude subscription (Max/Pro/Enterprise) via the [Claude Code CLI](https://github.com/anthropics/claude-code). Install with `npm install -g @anthropic-ai/claude-code` and authenticate with `claude login`. Slower than direct API providers (~5s vs ~1-3s) due to CLI startup overhead.
+- **openai**: strict `json_schema` output, `max_completion_tokens` (reasoning models reject `max_tokens`)
+- **openrouter**: `HTTP-Referer` / `X-Title` attribution headers, `json_object` output
+- **opencode**: endpoint `https://opencode.ai/inference/go/v1/chat/completions`. Requests without `x-opencode-session` fail with `MissingSessionID`; the plugin sends one id per shell plus `User-Agent: zsh-ai-cmd/<version>`. `json_object` only (no `json_schema`). Default model is a reasoning model, hence the 4096 token budget and 60s timeout.
 
 ### API Key Retrieval
 
-Keys are retrieved in this order:
+1. `<PROVIDER>_API_KEY` environment variable
+2. `ZSH_AI_CMD_API_KEY_COMMAND` with `${provider}` expansion (first line of output, sanitized, cached in the env var)
 
-1. Environment variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, etc.)
-2. Custom command (`ZSH_AI_CMD_API_KEY_COMMAND` with `${provider}` expansion) — if configured
-3. macOS Keychain (`ZSH_AI_CMD_KEYCHAIN_NAME`)
+### Wire Format
 
-**Example custom command**:
-
-```sh
-export ZSH_AI_CMD_API_KEY_COMMAND='secret-tool lookup service ${provider}'
-```
-
-### Provider Implementation
-
-Each provider file exports two functions:
-
-- `_zsh_ai_cmd_<provider>_call "$input" "$prompt"` - Makes API call, prints suggestions to stdout in the wire format: one suggestion per line, `D<TAB>command` (destructive) or `S<TAB>command` (safe), primary command first then up to 2 alternatives
-- `_zsh_ai_cmd_<provider>_key_error` - Prints setup instructions when API key missing
-
-All providers use structured outputs (JSON schema) where supported for reliable command extraction: `{command, destructive, alternatives: [{command, destructive}]}`. The schema lives once in `prompt.zsh` as `$_ZSH_AI_CMD_SCHEMA` (Gemini's provider strips `additionalProperties` inline for its dialect). The system prompt is shared across providers via `$_ZSH_AI_CMD_PROMPT` from `prompt.zsh`; structured providers append `$_ZSH_AI_CMD_PROMPT_STRUCTURED` and convert JSON to the wire format with the shared `$_ZSH_AI_CMD_JQ_EMIT` jq filter (hardened against shape drift from schema-less json_object providers). Text-mode providers (`copilot`, `claude-code`) emit a single `S<TAB>command` line. The widget drops lines without a D/S flag (fail-closed) and consumers outside the plugin (`benchmark/call.zsh`, mock tests) must parse the wire format.
+`_zsh_ai_cmd_call_api` asks for JSON `{command, destructive, alternatives: [{command, destructive}]}` (`$_ZSH_AI_CMD_SCHEMA`, plus a format line in `$_ZSH_AI_CMD_PROMPT_STRUCTURED` for `json_object` providers) and converts it with `$_ZSH_AI_CMD_JQ_EMIT` into one suggestion per line: `D<TAB>command` (destructive) or `S<TAB>command` (safe). The widget drops lines without a D/S flag (fail-closed). `_zsh_ai_cmd_extract` strips markdown fences some models add.
 
 ### Generic Chat API
 
-For programmatic use (e.g., commit message generation), use `_zsh_ai_cmd_chat`:
-
 ```zsh
-_zsh_ai_cmd_chat "$system_prompt" "$user_prompt"
+_zsh_ai_cmd_chat "$system_prompt" "$user_prompt"        # raw text reply
+_zsh_ai_cmd_chat "$system_prompt" "$user_prompt" json   # json_object reply
 ```
 
-This function:
-- Uses the configured provider (`ZSH_AI_CMD_PROVIDER`)
-- Returns raw response text (not sanitized)
-- Can be used for JSON responses, commit messages, etc.
-- Supports all the same providers as the widget
-
-Example usage in other scripts:
-```zsh
-# Source zsh-ai-cmd
-source ~/.zsh-ai-cmd/zsh-ai-cmd.plugin.zsh
-
-# Use the chat function
-response=$(_zsh_ai_cmd_chat "You are a helpful assistant." "What is 2+2?")
-```
+Uses the configured provider, appends the `<context>` block to the system prompt, and prints the raw message content. Errors go to stderr with a non-zero exit.
 
 ### Core Components
 
@@ -99,7 +54,8 @@ response=$(_zsh_ai_cmd_chat "You are a helpful assistant." "What is 2+2?")
 
 - **Widget function** `_zsh_ai_cmd_suggest`: Main entry point bound to keybinding. Captures buffer text, shows spinner, calls API, displays result as ghost text via `POSTDISPLAY`.
 - **API call** `_zsh_ai_cmd_call_api`: Background curl with animated braille spinner. Uses ZLE redraw for UI updates during blocking wait.
-- **Key retrieval** `_zsh_ai_cmd_get_key`: Lazy-loads API key from env var or macOS Keychain.
+- **Key retrieval** `_zsh_ai_cmd_get_key`: Lazy-loads API key from env var or `ZSH_AI_CMD_API_KEY_COMMAND`.
+- **Errors**: the background call's stderr is captured and shown with `zle -M`; the buffer is never cleared.
 
 **Ghost Text System:**
 
@@ -116,29 +72,21 @@ response=$(_zsh_ai_cmd_chat "You are a helpful assistant." "What is 2+2?")
 
 ## Testing
 
-API response validation tests live in @test-api.sh:
-
 ```sh
-# Test default provider (anthropic)
-./test-api.sh
-
-# Test specific provider
-./test-api.sh --provider openai
-./test-api.sh --provider gemini
-./test-api.sh --provider ollama
-./test-api.sh --provider lmstudio
-./test-api.sh --provider deepseek
+./test-api.sh                         # default provider (openai)
+./test-api.sh --provider openrouter
+./test-api.sh --provider opencode
+./test-sanitize.sh
 ```
 
 Manual testing:
 
 ```sh
 source ./zsh-ai-cmd.plugin.zsh
-# Type natural language, press Ctrl+Z
 list files modified today<Ctrl+Z>
 ```
 
-Enable debug logging:
+Debug logging:
 
 ```sh
 ZSH_AI_CMD_DEBUG=true
@@ -150,7 +98,7 @@ tail -f ${ZSH_AI_CMD_LOG:-/tmp/zsh-ai-cmd.log}
 - Uses `command` prefix (e.g., `command curl`, `command jq`) to bypass user aliases
 - All configuration via `typeset -g` globals with `ZSH_AI_CMD_` prefix
 - Internal functions/variables use `_zsh_ai_cmd_` or `_ZSH_AI_CMD_` prefix
-- Pure zsh where possible; external deps limited to `curl`, `jq`, `security` (macOS)
+- Pure zsh where possible; external deps limited to `curl` and `jq`
 
 ## ZLE Widget Constraints
 
@@ -168,7 +116,7 @@ The plugin uses a state machine to avoid conflicts with other plugins (like zsh-
 - **Active** (after Ctrl+Z shows suggestion): Tab/right-arrow temporarily bound to accept. Uses `zle-line-pre-redraw` hook to detect buffer changes.
 - **Deactivate** (on accept/dismiss): Restore original bindings, clear state.
 
-This design avoids permanent widget wrapping, so other plugins' `self-insert` wrappers see buffer changes normally. The idempotency guard at the top prevents double-loading if the plugin is sourced multiple times.
+`zle-line-pre-redraw` and `zle-line-finish` are registered with `add-zle-hook-widget` so frameworks that own those hooks (zsh4humans) keep working. This design avoids permanent widget wrapping, so other plugins' `self-insert` wrappers see buffer changes normally. The idempotency guard at the top prevents double-loading if the plugin is sourced multiple times.
 
 ## Release Process
 
@@ -184,7 +132,7 @@ zsh-ai-cmd follows **Semantic Versioning** (`vMAJOR.MINOR.PATCH`) consistent wit
 
 #### Step 1: Prepare Changes
 
-- Ensure all tests pass: `./test-api.sh` and `./test-api-key-command.sh`
+- Ensure all tests pass: `./test-api.sh` and `./test-sanitize.sh`
 - Review commits since last release: `git log --oneline v0.1.0..HEAD`
 - Update CHANGELOG.md with new version section
 
@@ -236,7 +184,7 @@ gh release create v0.2.0 --notes "Release v0.2.0: [summary from CHANGELOG.md]"
 
 Examples:
 
-- Custom command feature (new functionality, backwards compatible) → MINOR
+- New provider (backwards compatible) → MINOR
 - Provider normalization (bug fix) → PATCH
 - Change API key lookup order → MAJOR
 
@@ -253,12 +201,9 @@ git describe --tags --abbrev=0
 ### Testing Before Release
 
 ```sh
-# Run feature tests
-./test-api-key-command.sh
-
-# Run API validation tests
-./test-api.sh --provider anthropic
+./test-sanitize.sh
 ./test-api.sh --provider openai
+./test-api.sh --provider openrouter
 
 # Manual testing
 ZSH_AI_CMD_DEBUG=true source ./zsh-ai-cmd.plugin.zsh

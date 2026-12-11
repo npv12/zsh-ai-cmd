@@ -11,13 +11,9 @@
 Tests are integration tests that hit real APIs. Run them locally before
 submitting:
 
-    ./test-api.sh                      # default (anthropic)
-    ./test-api.sh --provider openai    # specific provider
-    ./test-api-key-command.sh          # API key retrieval
-    ./test-openai-base-url.sh          # custom base URL
-    ./test-sanitize.sh                 # output sanitization
-
-Run whichever scripts are relevant to your change.
+    ./test-api.sh                         # default (openai)
+    ./test-api.sh --provider openrouter   # specific provider
+    ./test-sanitize.sh                    # output sanitization
 
 Enable debug logging:
 
@@ -36,18 +32,10 @@ Enable debug logging:
 
 ## Adding a provider
 
-Look at the existing providers in `providers/`. Each one exports two
-functions:
+Only OpenAI-compatible Chat Completions APIs are supported. All request
+logic lives in `provider.zsh`. To add a provider:
 
-- `_zsh_ai_cmd_<provider>_call "$input" "$prompt"` - API call, prints
-  command to stdout
-- `_zsh_ai_cmd_<provider>_key_error` - prints setup instructions
-
-Use structured output (JSON schema) where the API supports it.
-
-Files to update when adding a provider:
-
-- `providers/<name>.zsh` - provider implementation
-- `zsh-ai-cmd.plugin.zsh` - add `source` line and case in
-  `_zsh_ai_cmd_call_api`
-- `test-api.sh` - add provider to test suite
+- Add its URL, default model and key URL to the `_ZSH_AI_CMD_PROVIDER_*`
+  maps in `provider.zsh`
+- Add any extra headers to the `case` in `_zsh_ai_cmd_request`
+- Document it in `README.md` and run `./test-api.sh --provider <name>`

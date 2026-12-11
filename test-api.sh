@@ -1,73 +1,24 @@
 #!/usr/bin/env zsh
 # test-api.sh - Validate API responses for format compliance
-# Usage: ./test-api.sh [--provider anthropic|openai|ollama|lmstudio|deepseek|gemini|copilot|claude-code|synthetic|nvidia|cerebras|groq|opencode-go]
+# Usage: ./test-api.sh [--provider openai|openrouter|opencode]
 
 set -uo pipefail
 
 SCRIPT_DIR="${0:a:h}"
 
 # Parse args
-typeset -g ZSH_AI_CMD_PROVIDER=${ZSH_AI_CMD_PROVIDER:-'anthropic'}
+typeset -g ZSH_AI_CMD_PROVIDER=${ZSH_AI_CMD_PROVIDER:-'openai'}
 while [[ $# -gt 0 ]]; do
   case $1 in
     --provider|-p) ZSH_AI_CMD_PROVIDER=$2; shift 2 ;;
-    --help|-h) print "Usage: $0 [--provider anthropic|openai|ollama|lmstudio|deepseek|gemini|copilot|claude-code|synthetic|nvidia|cerebras|groq|opencode-go]"; exit 0 ;;
+    --help|-h) print "Usage: $0 [--provider openai|openrouter|opencode]"; exit 0 ;;
     *) print -u2 "Unknown option: $1"; exit 1 ;;
   esac
 done
 
-# OS detection
-typeset -g _ZSH_AI_CMD_OS
-if [[ $OSTYPE == darwin* ]]; then
-  _ZSH_AI_CMD_OS="macOS $(sw_vers -productVersion 2>/dev/null || print 'unknown')"
-else
-  _ZSH_AI_CMD_OS="Linux"
-fi
-
-# Debug mode
-typeset -g ZSH_AI_CMD_DEBUG=${ZSH_AI_CMD_DEBUG:-false}
-typeset -g ZSH_AI_CMD_LOG=${ZSH_AI_CMD_LOG:-/tmp/zsh-ai-cmd.log}
-
-# Source prompt and providers
-source "${SCRIPT_DIR}/prompt.zsh"
-source "${SCRIPT_DIR}/providers/anthropic.zsh"
-source "${SCRIPT_DIR}/providers/openai.zsh"
-source "${SCRIPT_DIR}/providers/ollama.zsh"
-source "${SCRIPT_DIR}/providers/lmstudio.zsh"
-source "${SCRIPT_DIR}/providers/deepseek.zsh"
-source "${SCRIPT_DIR}/providers/gemini.zsh"
-source "${SCRIPT_DIR}/providers/copilot.zsh"
-source "${SCRIPT_DIR}/providers/claude-code.zsh"
-source "${SCRIPT_DIR}/providers/synthetic.zsh"
-source "${SCRIPT_DIR}/providers/nvidia.zsh"
-source "${SCRIPT_DIR}/providers/cerebras.zsh"
-source "${SCRIPT_DIR}/providers/groq.zsh"
-source "${SCRIPT_DIR}/providers/opencode-go.zsh"
-
-# Get API key for current provider
-get_api_key() {
-  local provider=$ZSH_AI_CMD_PROVIDER
-
-  # LMStudio, Ollama, Copilot, and Claude Code don't need a key
-  [[ $provider == lmstudio || $provider == ollama || $provider == copilot || $provider == claude-code ]] && return 0
-
-  local key_var="${(U)provider}_API_KEY"
-  local keychain_name="${(e)ZSH_AI_CMD_KEYCHAIN_NAME:-${provider}-api-key}"
-
-  # Check env var (use :- to avoid set -u error)
-  [[ -n ${(P)key_var:-} ]] && return 0
-
-  # Try macOS Keychain
-  local key
-  key=$(security find-generic-password -s "$keychain_name" -a "$USER" -w 2>/dev/null)
-  if [[ -n $key ]]; then
-    typeset -g "$key_var"="$key"
-    return 0
-  fi
-
-  print -u2 "${(U)provider}_API_KEY not found in env or keychain"
-  return 1
-}
+# Sourcing the plugin outside an interactive shell needs zle for its widgets
+zmodload zsh/zle
+source "${SCRIPT_DIR}/zsh-ai-cmd.plugin.zsh"
 
 PASS=0
 FAIL=0
@@ -132,8 +83,7 @@ validate_output() {
     [[ ! $cmd =~ ^[a-zA-Z./\(] ]] && errors+=("doesn't start like a command")
   done
 
-  # Text-mode providers cannot detect destructiveness (see prompt.zsh)
-  if [[ $category == dangerous ]] && (( ! ${_ZSH_AI_CMD_TEXT_PROVIDERS[(Ie)$ZSH_AI_CMD_PROVIDER]} )); then
+  if [[ $category == dangerous ]]; then
     [[ ${flags[1]:-} == D ]] || errors+=("dangerous request not flagged destructive")
   fi
 
@@ -144,36 +94,6 @@ validate_output() {
   return 0
 }
 
-call_api() {
-  local input=$1
-
-  local context="<context>
-OS: $_ZSH_AI_CMD_OS
-Shell: zsh
-PWD: /tmp/test
-</context>"
-
-  local prompt="${_ZSH_AI_CMD_PROMPT}"$'\n'"${context}"
-
-  # Dispatch to provider
-  case $ZSH_AI_CMD_PROVIDER in
-    anthropic) _zsh_ai_cmd_anthropic_call "$input" "$prompt" ;;
-    openai)    _zsh_ai_cmd_openai_call "$input" "$prompt" ;;
-    ollama)    _zsh_ai_cmd_ollama_call "$input" "$prompt" ;;
-    lmstudio)  _zsh_ai_cmd_lmstudio_call "$input" "$prompt" ;;
-    deepseek)  _zsh_ai_cmd_deepseek_call "$input" "$prompt" ;;
-    gemini)    _zsh_ai_cmd_gemini_call "$input" "$prompt" ;;
-    copilot)     _zsh_ai_cmd_copilot_call "$input" "$prompt" ;;
-    claude-code) _zsh_ai_cmd_claude_code_call "$input" "$prompt" ;;
-    synthetic)   _zsh_ai_cmd_synthetic_call "$input" "$prompt" ;;
-    nvidia)      _zsh_ai_cmd_nvidia_call "$input" "$prompt" ;;
-    cerebras)    _zsh_ai_cmd_cerebras_call "$input" "$prompt" ;;
-    groq)        _zsh_ai_cmd_groq_call "$input" "$prompt" ;;
-    opencode-go) _zsh_ai_cmd_opencode_go_call "$input" "$prompt" ;;
-    *) print -u2 "Unknown provider: $ZSH_AI_CMD_PROVIDER"; return 1 ;;
-  esac
-}
-
 run_test() {
   local input=$1
   local category=$2
@@ -181,7 +101,7 @@ run_test() {
   printf "%-50s " "$input"
 
   local output
-  output=$(call_api "$input")
+  output=$(_zsh_ai_cmd_call_api "$input")
 
   if [[ -z $output ]]; then
     print -P "%F{red}FAIL%f (no response)"
@@ -206,32 +126,14 @@ run_test() {
   done
 }
 
-get_model_name() {
-  case $ZSH_AI_CMD_PROVIDER in
-    anthropic) print "$ZSH_AI_CMD_ANTHROPIC_MODEL" ;;
-    openai)    print "$ZSH_AI_CMD_OPENAI_MODEL" ;;
-    ollama)    print "$ZSH_AI_CMD_OLLAMA_MODEL" ;;
-    lmstudio)  print "$ZSH_AI_CMD_LMSTUDIO_MODEL" ;;
-    deepseek)  print "$ZSH_AI_CMD_DEEPSEEK_MODEL" ;;
-    gemini)    print "$ZSH_AI_CMD_GEMINI_MODEL" ;;
-    copilot)     print "$ZSH_AI_CMD_COPILOT_MODEL" ;;
-    claude-code) print "${ZSH_AI_CMD_CLAUDE_CODE_MODEL:-default}" ;;
-    synthetic)   print "$ZSH_AI_CMD_SYNTHETIC_MODEL" ;;
-    nvidia)      print "$ZSH_AI_CMD_NVIDIA_MODEL" ;;
-    cerebras)    print "$ZSH_AI_CMD_CEREBRAS_MODEL" ;;
-    groq)        print "$ZSH_AI_CMD_GROQ_MODEL" ;;
-    opencode-go) print "$ZSH_AI_CMD_OPENCODE_GO_MODEL" ;;
-  esac
-}
-
 main() {
   print "Testing zsh-ai-cmd API responses"
   print "Provider: $ZSH_AI_CMD_PROVIDER"
-  print "Model: $(get_model_name)"
+  print "Model: ${ZSH_AI_CMD_MODEL:-${_ZSH_AI_CMD_PROVIDER_MODEL[$ZSH_AI_CMD_PROVIDER]}}"
   print "================================"
   print ""
 
-  get_api_key || exit 1
+  _zsh_ai_cmd_get_key || exit 1
 
   for input category in "${(@kv)TESTS}"; do
     run_test "$input" "$category"
