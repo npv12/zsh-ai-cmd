@@ -378,6 +378,8 @@ _zsh_ai_cmd_accept_arrow() {
 
 _zsh_ai_cmd_line_finish() {
   (( _ZSH_AI_CMD_ACTIVE )) && _zsh_ai_cmd_deactivate
+  # zle hook chains stop on nonzero, so always succeed to let later hooks run.
+  return 0
 }
 
 # ============================================================================
