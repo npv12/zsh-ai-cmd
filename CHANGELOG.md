@@ -2,6 +2,11 @@
 
 All notable changes to zsh-ai-cmd are documented in this file.
 
+## [v0.6.1] - 2026-12-15
+
+### Fixed
+- `_zsh_ai_cmd_line_finish` returns success when inactive, so later `zle-line-finish` hooks (such as powerlevel10k's transient prompt hook) still run
+
 ## [v0.6.0] - 2026-12-11
 
 ### Changed
